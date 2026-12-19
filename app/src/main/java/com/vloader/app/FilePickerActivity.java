@@ -206,7 +206,7 @@ public final class FilePickerActivity extends BaseActivity {
         if (primary) {
             th.stylePrimary(b, this);
         } else {
-            th.styleSecondary(b, this);
+            th.styleActionButton(b, this);
         }
         return b;
     }
