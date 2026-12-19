@@ -13,6 +13,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -36,7 +37,8 @@ import java.util.Locale;
  *  - 画面用 TextureView + MediaPlayer，进度条/按钮/时间/提示全部自己画；
  *  - 控制条：播放暂停、后退/前进、自绘进度（可拖动 seek）、倍速、全屏；
  *  - 倍速：点击「倍速」在 0.5/1.0/1.5/2.0/3.0x 间切换；长按画面临时 3.0x，松手恢复；
- *  - 全屏：隐藏其它 UI 与系统栏，让画面铺满整屏；返回键或按钮退出全屏。
+ *  - 全屏：隐藏其它 UI 与系统栏，让画面铺满整屏；返回键或按钮退出全屏；
+ *    播放就绪后保持嵌入预览、方向跟随系统，不自动横屏；是否横屏由用户手动点全屏按钮决定。
  */
 public final class PreviewActivity extends BaseActivity {
 
@@ -46,6 +48,8 @@ public final class PreviewActivity extends BaseActivity {
 
     private static final float[] SPEEDS = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f};
     private static final long BOOST_DELAY = 300L;
+    /** 播放若干秒后自动收起进度条 / 控制条。 */
+    private static final long HIDE_CONTROLS_DELAY = 3500L;
 
     private ArrayList<String> urls = new ArrayList<>();
     private int index;
@@ -75,6 +79,11 @@ public final class PreviewActivity extends BaseActivity {
     private View fsIcon;
     private View fsExitIcon;
     private Track track;
+    /** 底部控制条（含进度条、按钮、时间），可随播放自动隐藏、单击呼出。 */
+    private LinearLayout controls;
+    private boolean controlsVisible = true;
+    /** 手势识别：单击呼出/隐藏控制条，双击暂停/播放，长按加速另由 boost 处理。 */
+    private GestureDetector gesture;
 
     private MediaPlayer mp;
     private boolean prepared;
@@ -106,6 +115,12 @@ public final class PreviewActivity extends BaseActivity {
     private final Runnable resumeHint = new Runnable() {
         @Override public void run() {
             boostHint.setVisibility(View.GONE);
+        }
+    };
+    /** 播放一段时间后自动收起控制条与进度条。 */
+    private final Runnable hideControlsRun = new Runnable() {
+        @Override public void run() {
+            setControlsVisible(false);
         }
     };
 
@@ -149,6 +164,10 @@ public final class PreviewActivity extends BaseActivity {
 
     private void buildUi() {
         mainUi = new LinearLayout(this);
+        //  深色模式下必须和主页/历史/设置一样套用主题背景：
+        //  清单用的是 Light 主题，若不设置背景，预览页会保留白色底色，
+        //  而标题、返回箭头、状态文字使用浅色文字色，导致白底白字「看起来无效」。
+        th.applyRootBackground(mainUi, this);
         mainUi.setOrientation(LinearLayout.VERTICAL);
         mainUi.setPadding(th.dp(this, 16), th.dp(this, 8),
                 th.dp(this, 16), th.dp(this, 16));
@@ -210,7 +229,20 @@ public final class PreviewActivity extends BaseActivity {
                 FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER);
         stage.addView(texture, viewLp);
 
-        // 手势层：长按画面临时 3 倍速；短按切换播放/暂停
+        // 手势层：单击呼出/隐藏控制条，双击播放/暂停，长按画面临时 3 倍速。
+        // 长按由 boost 定时器处理；单击/双击交给 GestureDetector 精确区分。
+        gesture = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (boostActive) { return true; }   // 长按已处理，不再当单击
+                toggleControls();
+                return true;
+            }
+            @Override public boolean onDoubleTap(MotionEvent e) {
+                togglePlayPause();
+                return true;
+            }
+            @Override public boolean onDown(MotionEvent e) { return true; }
+        });
         View touch = new View(this);
         touch.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, MotionEvent e) {
@@ -218,7 +250,7 @@ public final class PreviewActivity extends BaseActivity {
                     case MotionEvent.ACTION_DOWN:
                         ui.removeCallbacks(boostRun);
                         ui.postDelayed(boostRun, BOOST_DELAY);
-                        return true;
+                        break;
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
                         ui.removeCallbacks(boostRun);
@@ -231,13 +263,13 @@ public final class PreviewActivity extends BaseActivity {
                             boostHint.setVisibility(View.VISIBLE);
                             ui.removeCallbacks(resumeHint);
                             ui.postDelayed(resumeHint, 900L);
-                        } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                            togglePlayPause();
                         }
-                        return true;
+                        break;
                     default:
-                        return true;
+                        break;
                 }
+                gesture.onTouchEvent(e);
+                return true;
             }
         });
         stage.addView(touch, new FrameLayout.LayoutParams(
@@ -254,7 +286,7 @@ public final class PreviewActivity extends BaseActivity {
                 }
             }
         });
-        LinearLayout controls = new LinearLayout(this);
+        controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER_VERTICAL);
         controls.setBackgroundColor(0x99000000);
@@ -342,14 +374,14 @@ public final class PreviewActivity extends BaseActivity {
         switchRow.setOrientation(LinearLayout.HORIZONTAL);
         prev = new Button(this);
         prev.setText(R.string.preview_prev);
-        th.styleSecondary(prev, this);
+        th.styleActionButton(prev, this);
         prev.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { switchTo(index - 1); }
         });
         switchRow.addView(prev, weighted(1));
         next = new Button(this);
         next.setText(R.string.preview_next);
-        th.styleSecondary(next, this);
+        th.styleActionButton(next, this);
         next.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { switchTo(index + 1); }
         });
@@ -359,7 +391,7 @@ public final class PreviewActivity extends BaseActivity {
 
         Button external = new Button(this);
         external.setText(R.string.preview_external);
-        th.styleSecondary(external, this);
+        th.styleActionButton(external, this);
         external.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openExternal(); }
         });
@@ -448,11 +480,14 @@ public final class PreviewActivity extends BaseActivity {
 
     private void startPlayback(String url) {
         buffering.setVisibility(View.VISIBLE);
+        setControlsVisible(true);   // 切源时恢复控制条，等新的播放开始再计时隐藏
+        ui.removeCallbacks(hideControlsRun);
         ui.removeCallbacks(resumeHint);
         //  切集/重播时隐藏提示字样，不显示「长按加速」
         boostHint.setVisibility(View.GONE);
         videoRatio = 0f;   // 新源先复位，避免沿用上一个视频的宽高比
         if (texture != null) { texture.setRatio(0f); }
+        applyAutoOrientation();   // 先解除上一部的横屏锁定，等新视频宽高出来再决定
         try {
             if (mp == null) {
                 mp = new MediaPlayer();
@@ -472,6 +507,9 @@ public final class PreviewActivity extends BaseActivity {
                     if (vw > 0 && vh > 0) {
                         videoRatio = vw / (float) vh;
                         if (texture != null) { texture.setRatio(videoRatio); }
+                        // 保持嵌入预览、方向跟随系统，不因视频宽高比自动横屏；
+                        // 是否全屏 / 横屏完全由用户点击全屏按钮决定。
+                        applyAutoOrientation();
                     }
                     p.start();
                     applySpeed(SPEEDS[speedIdx]);
@@ -479,6 +517,8 @@ public final class PreviewActivity extends BaseActivity {
                     updateProgress();
                     ui.removeCallbacks(ticker);
                     ui.post(ticker);
+                    // 播放开始后延时自动收起进度条 / 控制条
+                    scheduleHideControls();
                 }
             });
             mp.setOnErrorListener(new MediaPlayer.OnErrorListener() {
@@ -503,12 +543,40 @@ public final class PreviewActivity extends BaseActivity {
         try {
             if (mp.isPlaying()) {
                 mp.pause();
+                // 暂停时保持控制条常驻，方便用户操作
+                ui.removeCallbacks(hideControlsRun);
             } else {
                 mp.start();
                 applySpeed(boostActive ? 3.0f : SPEEDS[speedIdx]);
+                // 继续播放后重新开始自动隐藏倒计时
+                scheduleHideControls();
             }
         } catch (Exception ignored) { }
         updatePlayBtn();
+    }
+
+    /** 单击画面：呼出 / 隐藏控制条（不改变播放状态）。 */
+    private void toggleControls() {
+        setControlsVisible(!controlsVisible);
+        if (controlsVisible) {
+            scheduleHideControls();   // 呼出后再延时自动收起
+        } else {
+            ui.removeCallbacks(hideControlsRun);
+        }
+    }
+
+    private void setControlsVisible(boolean visible) {
+        controlsVisible = visible;
+        if (controls != null) {
+            controls.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    /** 播放中延时隐藏控制条；暂停或缓冲时不调度。 */
+    private void scheduleHideControls() {
+        ui.removeCallbacks(hideControlsRun);
+        if (controls == null) { return; }
+        ui.postDelayed(hideControlsRun, HIDE_CONTROLS_DELAY);
     }
 
     private void updatePlayBtn() {
@@ -598,10 +666,21 @@ public final class PreviewActivity extends BaseActivity {
         fsIcon.setVisibility(on ? View.GONE : View.VISIBLE);
         fsExitIcon.setVisibility(on ? View.VISIBLE : View.GONE);
         applyFullscreenDecor(on);
-        //  横屏视频在全屏时自动旋转为横屏；退出全屏恢复跟随系统。
+        //  宽屏视频（16:9 等）全屏时强制横屏铺满；退出全屏恢复跟随系统。
         // 清单已声明 configChanges=orientation，旋转不重建 Activity，播放不中断。
-        if (on && videoRatio > 1f) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        applyAutoOrientation();
+    }
+
+    /**
+     * 按视频比例与全屏状态设置屏幕方向：
+     *  - 宽屏（比例大于 1，如 16:9）且处于全屏 → 强制横屏，让画面铺满整屏；
+     *  - 其它情况 → 恢复跟随系统，不锁定方向。
+     * 这里用 SCREEN_ORIENTATION_LANDSCAPE 而非 SENSOR_LANDSCAPE：
+     * 即使用户在系统里开了「方向锁定」，宽屏视频依然会自动横过来。
+     */
+    private void applyAutoOrientation() {
+        if (fullscreen && videoRatio > 1f) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         } else {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
@@ -643,6 +722,7 @@ public final class PreviewActivity extends BaseActivity {
         ui.removeCallbacks(ticker);
         ui.removeCallbacks(boostRun);
         ui.removeCallbacks(resumeHint);
+        ui.removeCallbacks(hideControlsRun);
         if (boostActive) {
             boostActive = false;
             applySpeed(boostSavedSpeed);
@@ -656,9 +736,11 @@ public final class PreviewActivity extends BaseActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED); // 离开预览后不再锁定横屏
         ui.removeCallbacks(ticker);
         ui.removeCallbacks(boostRun);
         ui.removeCallbacks(resumeHint);
+        ui.removeCallbacks(hideControlsRun);
         if (mp != null) {
             try { mp.reset(); } catch (Exception ignored) { }
             try { mp.release(); } catch (Exception ignored) { }
