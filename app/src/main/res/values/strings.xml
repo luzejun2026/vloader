@@ -13,6 +13,12 @@
 
     <string name="btn_preview">在线预览</string>
     <string name="btn_start">开始下载</string>
+
+    <!-- 外部应用嗅探到的 M3U8 链接 -->
+    <string name="shared_link_title">检测到视频链接</string>
+    <string name="shared_link_msg">要下载这个视频，还是先在线预览？\n%1$s</string>
+    <string name="shared_link_download">下载</string>
+    <string name="shared_link_preview">在线预览</string>
     <string name="btn_pause">暂停</string>
     <string name="btn_resume">继续</string>
     <string name="btn_cancel">取消</string>
@@ -161,11 +167,16 @@
     <string name="speed_2">2.0 MB/s</string>
     <string name="speed_5">5.0 MB/s</string>
     <string name="speed_10">10 MB/s</string>
-    <string name="speed_custom">自定义 KB/s</string>
-    <string name="speed_custom_hint">自定义 KB/s</string>
+    <string name="speed_custom">自定义速度</string>
+    <string name="speed_custom_hint">输入数值</string>
+    <string name="speed_unit_kb">KB/s</string>
+    <string name="speed_unit_mb">MB/s</string>
+    <string name="speed_unit_gb">GB/s</string>
     <string name="speed_invalid">请输入有效速度</string>
     <string name="speed_value_unlimited">不限速</string>
     <string name="speed_value_limited">%1$s KB/s</string>
+    <string name="speed_value_limited_mb">%1$s MB/s</string>
+    <string name="speed_value_limited_gb">%1$s GB/s</string>
 
     <string name="row_files_per_run">单次下载文件数</string>
     <string name="files_per_run_value">%1$d 个</string>
