@@ -400,9 +400,9 @@ public final class DownloadEngine {
     private void runFileLoop(final FileState f) {
         try {
             int outcome = runTask(f);
-            // 放弃 / 取消：下载线程退出写盘后清理临时片段，保证目录干净。
-            // 与 cancelFile() 里的即时清理形成双保险（幂等，重复调用无副作用）。
-            if (outcome == 3) { cleanWorkDirOf(f.url); }
+            // 放弃 / 取消：下载线程退出写盘后清理孤儿缓存。
+            // 只清「不在当前下载列表」的目录，保护仍在下载的任务片段。
+            if (outcome == 3) { cleanOrphanCache(); }
             synchronized (lock) {
                 if (outcome == 1 && !f.cancelled && !globalStop) {
                     if (f.paused) {
@@ -530,12 +530,14 @@ public final class DownloadEngine {
             String mime = "video/mp4";
             File finalFile = merged;
             File mp4 = new File(work, "video.mp4");
-            if (Mp4Remuxer.remux(merged, mp4)) {
+            String[] remuxErr = new String[1];
+            if (Mp4Remuxer.remux(merged, mp4, remuxErr)) {
                 finalFile = mp4;
             } else {
                 ext = ".ts";
                 mime = "video/mp2t";
-                publishFile(f, PHASE_RUNNING, "MP4 转换失败，改为保存 TS");
+                LogStore.log(ctx, "remux", "MP4 封装回退为 TS：" + remuxErr[0]);
+                publishFile(f, PHASE_RUNNING, "MP4 转换未成功，已保存为 TS");
             }
 
             long now = System.currentTimeMillis();
@@ -722,25 +724,47 @@ public final class DownloadEngine {
     }
 
     /**
-     * 放弃时清理该文件专属的临时片段目录：只删本任务，
-     * 不影响其它并发下载任务保留的续传片段，也不弹任何提示。
+     * 放弃时只清理「不在当前下载列表」的孤儿缓存目录。
+     *
+     * 缓存目录按链接 hash 命名，多个任务可能指向同一目录。这里先收集当前所有
+     * 在下载 / 暂停 / 排队中任务对应的缓存 key，再只删除不在该集合内的目录，
+     * 即已无任务使用的缓存，释放空间且不影响在途任务。
      */
-    private void cleanWorkDirOf(String url) {
-        if (url == null || url.isEmpty()) { return; }
+    private void cleanOrphanCache() {
+        java.util.Set<String> activeKeys = new java.util.HashSet<>();
+        synchronized (lock) {
+            for (FileState f : state.files) {
+                if (f.phase == PHASE_RUNNING || f.phase == PHASE_PAUSED
+                        || f.phase == PHASE_QUEUED) {
+                    if (f.url != null && !f.url.isEmpty()) {
+                        activeKeys.add(Integer.toHexString(f.url.hashCode()));
+                    }
+                }
+            }
+        }
         try {
-            String key = Integer.toHexString(url.hashCode());
-            StorageUtil.clean(new File(StorageUtil.cacheRoot(ctx), key));
-            StorageUtil.clean(new File(new File(ctx.getCacheDir(), "m3u8downloader"), key));
+            cleanCacheDirExcept(StorageUtil.cacheRoot(ctx), activeKeys);
+            cleanCacheDirExcept(new File(ctx.getCacheDir(), "m3u8downloader"), activeKeys);
         } catch (Exception ignored) { }
     }
 
-    /** 单文件放弃：叉号键。终态后卡片从列表移除、进度归零，并静默清理本任务缓存。 */
+    /** 删除 root 下所有 key 不在 keep 集合内的子目录（目录名即链接 hash 的十六进制）。 */
+    private static void cleanCacheDirExcept(File root, java.util.Set<String> keep) {
+        if (root == null || !root.exists()) { return; }
+        File[] children = root.listFiles();
+        if (children == null) { return; }
+        for (File child : children) {
+            if (child.isDirectory() && !keep.contains(child.getName())) {
+                StorageUtil.clean(child);
+            }
+        }
+    }
+
+    /** 单文件放弃：叉号键。终态后卡片从列表移除、进度归零，并静默清理孤儿缓存。 */
     public void cancelFile(long id) {
-        String url = null;
         synchronized (lock) {
             FileState f = find(id);
             if (f == null) { return; }
-            url = f.url;
             f.cancelled = true;
             f.paused = false;
             f.terminal = true;
@@ -758,9 +782,9 @@ public final class DownloadEngine {
             state.files.remove(f);
             lock.notifyAll();
         }
-        // 放弃即自动清理该任务的临时片段，静默执行、不弹提示；
+        // 放弃即静默清理孤儿缓存（不在当前下载列表中的目录），不弹提示；
         // 正在写盘的线程退出后由 runFileLoop 再清一次，形成双保险。
-        cleanWorkDirOf(url);
+        cleanOrphanCache();
         emit();
     }
 
