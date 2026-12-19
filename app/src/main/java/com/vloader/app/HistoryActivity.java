@@ -151,7 +151,7 @@ public final class HistoryActivity extends BaseActivity implements DownloadEngin
         page.addView(th.space(this, 10));
 
         clearBtn = new Button(this);
-        th.styleSecondary(clearBtn, this);
+        th.styleActionButton(clearBtn, this);
         clearBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (tab == TAB_DONE) { confirmClearDone(); }
@@ -163,7 +163,7 @@ public final class HistoryActivity extends BaseActivity implements DownloadEngin
 
         // 已下载页专属：删除所有文件（连同本地文件），与「清空记录」区分
         deleteAllBtn = new Button(this);
-        th.styleSecondary(deleteAllBtn, this);
+        th.styleActionButton(deleteAllBtn, this);
         deleteAllBtn.setText(R.string.history_delete_all_files);
         deleteAllBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { confirmDeleteAllFiles(); }
@@ -199,10 +199,14 @@ public final class HistoryActivity extends BaseActivity implements DownloadEngin
     private void setTab(int t) {
         tab = t;
         boolean done = t == TAB_DONE;
-        tabDone.setBackground(th.shape(done ? th.surface : 0x00000000, th.dp(this, 11)));
-        tabDone.setTextColor(done ? th.primary : th.sub);
-        tabActive.setBackground(th.shape(done ? 0x00000000 : th.surface, th.dp(this, 11)));
-        tabActive.setTextColor(done ? th.sub : th.primary);
+        // MIUI 原生分段切换栏：选中项为白色圆角卡片 + 深色粗体字，未选中为灰色字；
+        // Material 沿用主题主色与原有圆角。
+        int selected = th.miui ? th.text : th.primary;
+        int radius = th.dp(this, th.miui ? 14 : 11);
+        tabDone.setBackground(th.shape(done ? th.surface : 0x00000000, radius));
+        tabDone.setTextColor(done ? selected : th.sub);
+        tabActive.setBackground(th.shape(done ? 0x00000000 : th.surface, radius));
+        tabActive.setTextColor(done ? th.sub : selected);
         clearBtn.setText(done ? R.string.history_clear_done : R.string.history_clear_active);
         deleteAllBtn.setVisibility(done ? View.VISIBLE : View.GONE);
         reload();
@@ -383,7 +387,7 @@ public final class HistoryActivity extends BaseActivity implements DownloadEngin
             buttons.addView(th.space(this, 8));
             Button abandon = new Button(this);
             abandon.setText(R.string.btn_abandon);
-            th.styleSecondary(abandon, this);
+            th.styleActionButton(abandon, this);   // 与清空/删除同款；MD3 不受影响
             abandon.setPadding(th.dp(this, 16), th.dp(this, 8),
                     th.dp(this, 16), th.dp(this, 8));
             abandon.setOnClickListener(new View.OnClickListener() {
@@ -444,7 +448,7 @@ public final class HistoryActivity extends BaseActivity implements DownloadEngin
         buttons.addView(th.space(this, 8));
         Button more = new Button(this);
         more.setText(R.string.history_manage);
-        th.styleSecondary(more, this);
+        th.styleActionButton(more, this);
         more.setPadding(th.dp(this, 14), th.dp(this, 8),
                 th.dp(this, 14), th.dp(this, 8));
         more.setOnClickListener(new View.OnClickListener() {
