@@ -538,8 +538,17 @@ public final class SettingsActivity extends BaseActivity {
 
     private String speedLabel() {
         int k = Prefs.speedLimitKbps(this);
-        return k <= 0 ? getString(R.string.speed_value_unlimited)
-                : getString(R.string.speed_value_limited, String.valueOf(k));
+        if (k <= 0) { return getString(R.string.speed_value_unlimited); }
+        // 按大小自动换算成最合适的单位显示，避免 „10240 KB/s“ 这种不直观的写法
+        if (k >= 1024 * 1024 && k % (1024 * 1024) == 0) {
+            return getString(R.string.speed_value_limited_gb,
+                    String.valueOf(k / (1024 * 1024)));
+        }
+        if (k >= 1024 && k % 1024 == 0) {
+            return getString(R.string.speed_value_limited_mb,
+                    String.valueOf(k / 1024));
+        }
+        return getString(R.string.speed_value_limited, String.valueOf(k));
     }
 
     private void chooseThreads(final View box) {
@@ -646,12 +655,62 @@ public final class SettingsActivity extends BaseActivity {
             rows[i] = t;
             wrap.addView(t, th.matchWidth());
         }
+        // 自定义输入：数值 + 单位（KB/s · MB/s · GB/s），保存时统一换算成 KB/s 存储。
         final EditText custom = th.input(this);
         custom.setInputType(InputType.TYPE_CLASS_NUMBER);
         custom.setHint(R.string.speed_custom_hint);
         LinearLayout.LayoutParams clp = th.matchWidth();
         clp.topMargin = th.dp(this, 8);
         wrap.addView(custom, clp);
+
+        // 单位切换行：三个等宽小按钮，选中项深色底 + 亮字，其余灰底深字。
+        final String[] unitLabels = {
+                getString(R.string.speed_unit_kb),
+                getString(R.string.speed_unit_mb),
+                getString(R.string.speed_unit_gb)};
+        final int[] unitMul = {1, 1024, 1024 * 1024};   // KB / MB / GB → KB/s 的倍率
+        final int[] unit = {1};                          // 默认 MB/s
+        final TextView[] unitBtns = new TextView[unitLabels.length];
+        LinearLayout unitRow = new LinearLayout(this);
+        unitRow.setOrientation(LinearLayout.HORIZONTAL);
+        unitRow.setPadding(0, th.dp(this, 4), 0, 0);
+        for (int i = 0; i < unitLabels.length; i++) {
+            final int idx = i;
+            TextView u = new TextView(this);
+            u.setText(unitLabels[i]);
+            u.setTextSize(13 * th.fontScale);
+            u.setGravity(Gravity.CENTER);
+            u.setPadding(th.dp(this, 6), th.dp(this, 8), th.dp(this, 6), th.dp(this, 8));
+            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) { ulp.leftMargin = th.dp(this, 6); }
+            u.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    unit[0] = idx;
+                    for (int j = 0; j < unitBtns.length; j++) {
+                        boolean on = j == idx;
+                        unitBtns[j].setBackground(th.shape(on ? th.primary : th.field,
+                                th.dp(SettingsActivity.this, 10)));
+                        unitBtns[j].setTextColor(on ? th.onPrimary : th.text);
+                        unitBtns[j].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                    }
+                }
+            });
+            unitBtns[i] = u;
+            unitRow.addView(u, ulp);
+        }
+        // 初始化选中态
+        unitBtns[unit[0]].setBackground(th.shape(th.primary, th.dp(this, 10)));
+        unitBtns[unit[0]].setTextColor(th.onPrimary);
+        unitBtns[unit[0]].setTypeface(Typeface.DEFAULT_BOLD);
+        for (int i = 0; i < unitBtns.length; i++) {
+            if (i != unit[0]) {
+                unitBtns[i].setBackground(th.shape(th.field, th.dp(this, 10)));
+                unitBtns[i].setTextColor(th.text);
+                unitBtns[i].setTypeface(Typeface.DEFAULT);
+            }
+        }
+        wrap.addView(unitRow, th.matchWidth());
 
         AppDialog.with(this, th)
                 .title(getString(R.string.speed_title))
@@ -663,9 +722,14 @@ public final class SettingsActivity extends BaseActivity {
                         if (checked[0] == SPEED_PRESETS.length - 1) {
                             String s = custom.getText().toString().trim();
                             if (s.isEmpty()) { toast(getString(R.string.speed_invalid)); return; }
-                            try { kbps = Integer.parseInt(s); }
+                            long v;
+                            try { v = Long.parseLong(s); }
                             catch (Exception e) { toast(getString(R.string.speed_invalid)); return; }
-                            if (kbps <= 0) { toast(getString(R.string.speed_invalid)); return; }
+                            if (v <= 0) { toast(getString(R.string.speed_invalid)); return; }
+                            long kb = v * unitMul[unit[0]];
+                            // 上限保护：内部以 int 存储 KB/s，超过则钳到最大值
+                            if (kb > Integer.MAX_VALUE) { kb = Integer.MAX_VALUE; }
+                            kbps = (int) kb;
                         } else {
                             kbps = SPEED_PRESETS[checked[0]];
                         }
