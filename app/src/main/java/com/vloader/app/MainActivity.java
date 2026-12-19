@@ -71,6 +71,83 @@ public final class MainActivity extends BaseActivity implements DownloadEngine.C
                 }
             });
         }
+        //  外部应用（资源嗅探 / 浏览器「通过应用播放」）分享来的链接
+        handleIncomingIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    /**
+     * 接收外部应用嗅探到的 M3U8 链接，自动弹出「下载 / 在线预览」选择。
+     * 支持 VIEW（浏览器「通过应用播放」）与 SEND（文本分享）两种入口。
+     */
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null) { return; }
+        String link = extractSharedLink(intent);
+        if (link == null || link.isEmpty()) { return; }
+        if (!looksLikeM3u8(link)) {
+            toast(getString(R.string.err_not_m3u8, link));
+            return;
+        }
+        final String url = link;
+        AppDialog.with(this, th)
+                .title(getString(R.string.shared_link_title))
+                .message(getString(R.string.shared_link_msg,
+                        url.length() > 80 ? url.substring(0, 80) + "…" : url))
+                .items(new String[]{
+                                getString(R.string.shared_link_download),
+                                getString(R.string.shared_link_preview)},
+                        new AppDialog.OnItemListener() {
+                            @Override public void onItem(int which) {
+                                if (which == 0) {
+                                    urlInput.setText(url);
+                                    urlInput.setSelection(url.length());
+                                    startDownload();
+                                } else {
+                                    Intent it = new Intent(MainActivity.this, PreviewActivity.class);
+                                    it.putStringArrayListExtra(PreviewActivity.EXTRA_URLS,
+                                            new ArrayList<String>() {{ add(url); }});
+                                    it.putExtra(PreviewActivity.EXTRA_INDEX, 0);
+                                    startActivity(it);
+                                    NavBar.slidePage(MainActivity.this, true);
+                                }
+                            }
+                        })
+                .negative(getString(R.string.btn_cancel), null)
+                .show();
+    }
+
+    /** 从 VIEW / SEND intent 中提取链接文本。 */
+    private String extractSharedLink(Intent intent) {
+        String action = intent.getAction();
+        if (Intent.ACTION_VIEW.equals(action)) {
+            Uri data = intent.getData();
+            if (data != null) {
+                String s = data.toString();
+                return s.startsWith("http://") || s.startsWith("https://") ? s : null;
+            }
+        } else if (Intent.ACTION_SEND.equals(action)) {
+            String text = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (text == null || text.isEmpty()) { return null; }
+            String s = text.trim();
+            // 文本可能是「标题 + 链接」，取其中第一段 http(s) 链接
+            int idx = s.indexOf("http://");
+            if (idx < 0) { idx = s.indexOf("https://"); }
+            if (idx < 0) { return null; }
+            String link = s.substring(idx);
+            int end = -1;
+            for (int i = 0; i < link.length(); i++) {
+                char c = link.charAt(i);
+                if (c == ' ' || c == '\n' || c == '\r' || c == '\t') { end = i; break; }
+            }
+            return end > 0 ? link.substring(0, end) : link;
+        }
+        return null;
     }
 
     @Override
@@ -231,7 +308,7 @@ public final class MainActivity extends BaseActivity implements DownloadEngine.C
         actions.setOrientation(LinearLayout.HORIZONTAL);
         Button preview = new Button(this);
         preview.setText(R.string.btn_preview);
-        th.styleSecondary(preview, this);
+        th.styleActionButton(preview, this);   // 与「删除所有文件」同款；MD3 不受影响
         preview.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openPreview(); }
         });
