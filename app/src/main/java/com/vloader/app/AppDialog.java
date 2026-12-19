@@ -128,6 +128,10 @@ public final class AppDialog {
         card.setElevation(th.dp(a, 12));
         int pad = th.dp(a, 22);
         card.setPadding(pad, th.dp(a, 22), pad, th.dp(a, 8));
+        // 拦截卡片内的点击，避免冒泡到外层触发「点四周取消」。
+        card.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { }
+        });
 
         if (title != null) {
             TextView t = new TextView(a);
@@ -225,7 +229,16 @@ public final class AppDialog {
         outer.addView(card, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        // 点击卡片外的四周区域即关闭弹窗，与点「取消」效果一致。
+        outer.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (dialog.isShowing()) { dialog.dismiss(); }
+            }
+        });
         dialog.setContentView(outer);
+        // 允许点外部与返回键取消，覆盖系统层面对透明区域的触摸判定。
+        dialog.setCancelable(true);
+        dialog.setCanceledOnTouchOutside(true);
         if (win != null) {
             // 全屏透明窗口：根布局拿到确定高度、卡片居中，列表不再被 WRAP_CONTENT 窗口一起裁掉。
             win.setLayout(LinearLayout.LayoutParams.MATCH_PARENT,
@@ -240,7 +253,9 @@ public final class AppDialog {
         TextView b = new TextView(a);
         b.setText(label);
         b.setTextSize(14);
-        b.setTextColor(th.primary);
+        //  MIUI 主题下「取消 / 确认」等文字按钮用前景文字色（浅色模式近黑、深色模式近白），
+        //  与顶部切换栏 / 操作按钮一致；Material You（MD3）保持主题主色，不受影响。
+        b.setTextColor(th.miui ? th.text : th.primary);
         b.setTypeface(strong ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         b.setAllCaps(false);
         b.setGravity(Gravity.CENTER);
