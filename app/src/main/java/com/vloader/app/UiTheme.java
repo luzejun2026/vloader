@@ -263,6 +263,24 @@ public final class UiTheme {
         b.setStateListAnimator(null);
     }
 
+    /**
+     * 次要操作按钮（首页「在线预览」、历史页「清空」/「删除所有文件」）：
+     * MIUI 主题下与「已下载 / 正在下载」切换栏同款——灰色底（field）+ 较黑的字（text），
+     * 深色模式自动变为深灰底 + 浅色字；Material You（MD3）沿用 styleSecondary，不受影响。
+     */
+    public void styleActionButton(Button b, Context c) {
+        if (miui) {
+            b.setBackground(shape(field, dp(c, 12)));
+            b.setTextColor(text);
+            b.setTextSize(15 * fontScale);
+            b.setAllCaps(false);
+            b.setPadding(dp(c, 8), dp(c, 13), dp(c, 8), dp(c, 13));
+            b.setStateListAnimator(null);
+        } else {
+            styleSecondary(b, c);
+        }
+    }
+
     public TextView title(Context c, String s) {
         TextView t = new TextView(c);
         t.setText(s);
