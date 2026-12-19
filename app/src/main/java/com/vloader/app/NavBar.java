@@ -242,6 +242,13 @@ public final class NavBar {
                     if (lp.bottomMargin != want) {
                         lp.bottomMargin = want;
                         bar.setLayoutParams(lp);
+                        LensView lens = ((GlassBar) bar).getLens();
+                        if (lens != null) {
+                            FrameLayout.LayoutParams llp =
+                                    (FrameLayout.LayoutParams) lens.getLayoutParams();
+                            llp.bottomMargin = want;
+                            lens.setLayoutParams(llp);
+                        }
                     }
                     return insets;
                 }
@@ -252,6 +259,19 @@ public final class NavBar {
         // 滚动时实时刷新玻璃采样（下层内容从玻璃里穿过）
         attachScrollRefresh(content, backdrop);
         root.addView(bar);
+
+        // ---- 6) 液态玻璃透镜层：仅 LIQUID 形态启用，作为 bar 同级 View 覆盖其上，
+        //  不受 bar 的 clipToOutline 裁剪，才能溢出胶囊上下沿呈现「变形」气泡。----
+        if (mode == MODE_LIQUID && !reduce) {
+            int lensR = (int) (barH * 0.78f);
+            LensView lens = new LensView(a, th, items, tintLayer, lensR);
+            FrameLayout.LayoutParams llp = new FrameLayout.LayoutParams(barW, barH);
+            llp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            llp.bottomMargin = flp.bottomMargin;
+            root.addView(lens, llp);
+            bar.setLens(lens);
+            root.requestApplyInsets();   // 让透镜底边距与 bar 同步避让系统手势条
+        }
         return bar;
     }
 
@@ -491,6 +511,11 @@ public final class NavBar {
             GlassBar g = (GlassBar) bar;
             if (!visible) { g.stopFlow(); }
             else { g.resumeFlow(); }
+            // 透镜是 bar 的同级 View，需与 bar 一起显隐，避免二级页残留玻璃气泡
+            if (g.getLens() != null) {
+                g.getLens().setVisibility(visible ? View.VISIBLE : View.GONE);
+                if (!visible) { g.getLens().release(); }
+            }
         }
     }
 
@@ -564,6 +589,7 @@ public final class NavBar {
         private final int padPx;
         private final int itemW;
         private Spring spring;
+        private LensView lens;
         private float downX, downY;
         private boolean dragging;
         private ValueAnimator pressAnim;
@@ -582,7 +608,31 @@ public final class NavBar {
         }
 
         void setSpring(Spring s) { this.spring = s; }
+        void setLens(LensView l) { this.lens = l; }
+        LensView getLens() { return lens; }
         Spring getSpring() { return spring; }
+
+        /** 透镜跟随触点：在事件分发阶段同步，确保拦截 / 拖拽两种路径都能收到。 */
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (lens != null && !reduce) {
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        lens.pressAt(ev.getX());
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        lens.moveTo(ev.getX());
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        lens.release();
+                        break;
+                    default:
+                        break;
+                }
+            }
+            return super.dispatchTouchEvent(ev);
+        }
 
         void stopFlow() {
             Object t = getTag(R.id.nav_flow_tag);
@@ -1195,6 +1245,176 @@ public final class NavBar {
             if (tintLayer != null) {
                 tintLayer.invalidate();
             }
+        }
+    }
+
+    /**
+     * 液态玻璃「透镜变形」层：手指按住 / 滑过某个图标时，在该处浮起一枚圆形玻璃透镜，
+     * 把底下的图标放大并叠加折射亮环与色散边，松手渐隐（参考图 1 变形 / 图 2 常态）。
+     *
+     * 作为 bar 的同级 View 挂在 root 上（bar 自身 clipToOutline 会把超出胶囊的部分裁掉，
+     * 透镜必须能溢出胶囊上下沿），因此坐标与 bar 左上角一致：
+     * centerX 直接用触点 bar 局部 x，centerY 取胶囊竖直中心。
+     */
+    static final class LensView extends View {
+        private static final int MESH = 24;
+        private final UiTheme th;
+        private final View items;      // 深色图标层（折射采样源）
+        private final View tint;       // 蓝色图标层（折射采样源，裁在滑块内）
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint texPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final int radius;
+        private final float[] verts = new float[(MESH + 1) * (MESH + 1) * 2];
+        private Bitmap srcBmp;         // 透镜下方的图标纹理（离屏渲染）
+        private Canvas srcCanvas;
+        private float srcX = Float.NaN;
+        private ValueAnimator anim;
+        private float progress;
+        private float centerX = -1000f;
+        private boolean held;
+
+        LensView(Context c, UiTheme th, View items, View tint, int radius) {
+            super(c);
+            this.th = th;
+            this.items = items;
+            this.tint = tint;
+            this.radius = radius;
+            setWillNotDraw(false);
+            setClickable(false);
+        }
+
+        /** 完全穿透触摸，导航点击 / 拖拽照常落到底栏。 */
+        @Override public boolean dispatchTouchEvent(MotionEvent ev) {
+            return false;
+        }
+
+        void pressAt(float x) {
+            centerX = x;
+            held = true;
+            animateTo(1f, 150);
+        }
+
+        void moveTo(float x) {
+            centerX = x;
+            if (progress <= 0f) { animateTo(1f, 120); }
+            invalidate();
+        }
+
+        void release() {
+            held = false;
+            animateTo(0f, 220);
+        }
+
+        private void animateTo(float to, int dur) {
+            if (anim != null) { anim.cancel(); }
+            anim = ValueAnimator.ofFloat(progress, to);
+            anim.setDuration(dur);
+            anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+                @Override public void onAnimationUpdate(ValueAnimator a) {
+                    progress = (Float) a.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            anim.start();
+        }
+
+        /** 把图标层离屏渲染成纹理，供透镜按网格折射采样（中心放大、边缘挤压）。 */
+        private void prepareSource() {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) { return; }
+            if (srcBmp == null || srcBmp.getWidth() != w || srcBmp.getHeight() != h) {
+                srcBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                srcCanvas = new Canvas(srcBmp);
+                srcX = Float.NaN;
+            }
+            // 触点没变则纹理可复用，避免每一帧都重绘整条图标层
+            if (!Float.isNaN(srcX) && Math.abs(srcX - centerX) < 0.5f) { return; }
+            srcX = centerX;
+            srcBmp.eraseColor(Color.TRANSPARENT);
+            if (items != null) { items.draw(srcCanvas); }
+            if (tint != null) { tint.draw(srcCanvas); }
+        }
+
+        @Override protected void onDraw(Canvas cv) {
+            if (progress <= 0.001f || centerX < -999f) { return; }
+            int h = getHeight();
+            float cx = centerX;
+            float cy = h / 2f;
+            float r = radius * (0.86f + 0.14f * progress);
+
+            // 透镜外的柔和投影，让气泡有浮起感
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(th.dark ? 0x22000000 : 0x18000000);
+            cv.drawCircle(cx, cy + th.dp(getContext(), 3), r + th.dp(getContext(), 2), paint);
+
+            // 圆形裁剪内：淡玻璃底 + 放大后的图标层
+            Path clip = new Path();
+            clip.addCircle(cx, cy, r, Path.Direction.CW);
+            cv.save();
+            cv.clipPath(clip);
+            int body = th.dark ? 0x2A2A2E : 0x2FFFFFFF;
+            paint.setColor(withAlpha(body, (int) (0xFF * progress)));
+            cv.drawCircle(cx, cy, r, paint);
+
+            // 真正的透镜折射：把离屏图标纹理按「中心放大、边缘挤压」的网格变形后采样，
+            // 而不是简单等比 scale —— 图标会像透过凸透镜那样被扭曲，产生液态玻璃形变。
+            prepareSource();
+            if (srcBmp != null) {
+                // drawBitmapMesh 的顶点 = 纹理网格点「画到哪里」，所以按整张源图布网格：
+                // 源点相对透镜中心的半径 t∈[0,1]，令目标半径系数 q(t) 形成凸透镜折射——
+                //   q>1 中心：内容被推向外、看起来放大；q<1 的一圈：边缘被挤压；q(1)=1 与外界连续。
+                float bulge = 0.58f * progress;           // 中心放大强度
+                float squeeze = 0.20f * progress;         // 环形挤压强度
+                float R = r;                              // 透镜半径
+                int n1 = MESH + 1;
+                float bw = srcBmp.getWidth();
+                float bh = srcBmp.getHeight();
+                for (int gy = 0; gy < n1; gy++) {
+                    for (int gx = 0; gx < n1; gx++) {
+                        float sx = bw * gx / MESH;        // 源纹理坐标
+                        float sy = bh * gy / MESH;
+                        float dx = sx - cx;
+                        float dy = sy - cy;
+                        float t = (float) Math.sqrt(dx * dx + dy * dy) / R;
+                        if (t > 1f) { t = 1f; }
+                        float inv = 1f - t * t;
+                        // 中心放大 + 中环挤压，t=1 时 inv=0 → q=1，边界无缝
+                        float q = 1f + bulge * inv * inv - squeeze * 4f * t * t * inv;
+                        int vi = (gy * n1 + gx) * 2;
+                        verts[vi] = cx + dx * q;
+                        verts[vi + 1] = cy + dy * q;
+                    }
+                }
+                cv.drawBitmapMesh(srcBmp, MESH, MESH, verts, 0, null, 0, texPaint);
+            }
+            cv.restore();
+
+            // 折射亮环：沿圆周的上亮下暗线性渐变，模拟 Fresnel 高光
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2f, th.dp(getContext(), 2)));
+            LinearGradient rim = new LinearGradient(
+                    cx - r, cy - r, cx + r, cy + r,
+                    new int[]{0xDFFFFFFF, 0x4DFFFFFF, 0x22FFFFFF, 0x99FFFFFF},
+                    new float[]{0f, 0.35f, 0.7f, 1f}, Shader.TileMode.CLAMP);
+            paint.setShader(rim);
+            cv.drawCircle(cx, cy, r, paint);
+            paint.setShader(null);
+
+            // 色散描边：左右各偏 1dp 的极淡冷 / 暖边，近似镜片色差
+            float off = Math.max(1f, th.dp(getContext(), 1));
+            paint.setStrokeWidth(Math.max(1f, th.dp(getContext(), 1)));
+            paint.setColor(withAlpha(0xFF66D0FF, (int) (0x55 * progress)));
+            cv.drawCircle(cx - off, cy, r, paint);
+            paint.setColor(withAlpha(0xFFFF9A9A, (int) (0x45 * progress)));
+            cv.drawCircle(cx + off, cy, r, paint);
+
+            // 顶部高光弧
+            paint.setColor(withAlpha(0xFFFFFFFF, (int) (0x99 * progress)));
+            paint.setStrokeWidth(Math.max(1.5f, th.dp(getContext(), 2)));
+            RectF arc = new RectF(cx - r, cy - r, cx + r, cy + r);
+            cv.drawArc(arc, 200, 100, false, paint);
         }
     }
 
