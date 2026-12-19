@@ -79,6 +79,42 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+              资源嗅探 / 浏览器「通过应用播放」把 M3U8 链接交给本应用。
+              Android 的 data 匹配要求链接与 MIME 分规则声明：Intent 只有链接（无 MIME）
+              或带任意 MIME 时必须各有对应规则，分别覆盖不同形态的 Intent。
+            -->
+            <!--
+              资源嗅探 / 浏览器「通过应用播放」入口。
+              不同嗅探器发出的 VIEW Intent 形态各异：有的只有链接、有的带各种 MIME。
+              Android 规定：声明了 MIME 的规则不匹配无 MIME 的 Intent，反之亦然，
+              因此必须拆成「纯 scheme」与「scheme + 通配 MIME」两条，才能全都命中。
+              非 M3U8 链接由 MainActivity 校验拦截，不会误处理。
+            -->
+            <!-- ① 只有链接、不带 MIME 的 VIEW Intent -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+            <!-- ② 带任意 MIME 的 VIEW Intent -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <!-- ③ 「分享 / 通过应用打开」入口：文本与任意类型 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
         </activity>
         <activity
             android:name=".SettingsActivity"
