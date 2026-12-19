@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 可选：不依赖 Gradle 的手工构建（需 Android SDK platform-36 / build-tools 36.0.0）。
 # 用法：ANDROID_HOME=/path/to/sdk ./build_manual.sh
-# 签名密钥可通过 KEYSTORE / STORE_PASS / KEY_PASS 环境变量指定；未指定时自动生成一个临时密钥。
+# 签名密钥默认使用项目根目录的 release.jks（与历史版本同一签名，保证可覆盖升级）。
+# 可通过 KEYSTORE / STORE_PASS / KEY_PASS 环境变量覆盖；仅当密钥库不存在时才生成临时密钥。
 set -euo pipefail
 
 SDK="${ANDROID_HOME:-/opt/android-sdk}"
@@ -10,7 +11,7 @@ AJ="$SDK/platforms/android-36/android.jar"
 PROJ="$(cd "$(dirname "$0")" && pwd)"
 OUT="$PROJ/build-manual"
 APK="$OUT/vloader_1.1.apk"
-KS="${KEYSTORE:-$OUT/dev.jks}"
+KS="${KEYSTORE:-$PROJ/release.jks}"
 STORE_PASS="${STORE_PASS:-m3u8dl2026}"
 KEY_PASS="${KEY_PASS:-m3u8dl2026}"
 
